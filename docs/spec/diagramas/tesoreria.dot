@@ -1,0 +1,24 @@
+digraph G {
+rankdir=TB; graph [bgcolor="transparent",nodesep=.30,ranksep=.50,pad=.15];
+node [shape=box,style="rounded,filled",fillcolor="#F7F1F8",color="#86179C",fontname="DejaVu Sans",fontsize=11,margin=".14,.10"];
+edge [color="#8A7B8F",fontname="DejaVu Sans",fontsize=9];
+orders [label="Pedidos"];
+shipments [label="Paquetes"];
+shipment_orders [label="Pedidos del paquete"];
+cost_events [label="Costes / abonos"];
+shipment_cost_allocations [label="Reparto de porte"];
+money_events [label="Movimientos de dinero"];
+money_legs [label="Patas por cuenta"];
+payment_applications [label="Aplicaciones"];
+recognition_lines [label="Hechos de resultado"];
+orders -> shipment_orders [label="1:N"];
+shipments -> shipment_orders [label="1:N"];
+shipments -> cost_events [label="1:N"];
+cost_events -> shipment_cost_allocations [label="1:N"];
+shipment_orders -> shipment_cost_allocations [label="1:N"];
+money_events -> money_legs [label="1:N"];
+money_events -> payment_applications [label="1:N"];
+cost_events -> payment_applications [label="1:N"];
+orders -> payment_applications [label="1:N"];
+shipment_cost_allocations -> recognition_lines [label="traza"];
+}

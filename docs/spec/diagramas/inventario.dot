@@ -1,0 +1,22 @@
+digraph G {
+rankdir=TB; graph [bgcolor="transparent",nodesep=.30,ranksep=.50,pad=.15];
+node [shape=box,style="rounded,filled",fillcolor="#F7F1F8",color="#86179C",fontname="DejaVu Sans",fontsize=11,margin=".14,.10"];
+edge [color="#8A7B8F",fontname="DejaVu Sans",fontsize=9];
+production_plates [label="Placas"];
+plate_materials [label="Material consumido"];
+production_outputs [label="Piezas válidas / fallidas"];
+inventory_operations [label="Operación de stock"];
+inventory_entries [label="Entradas / salidas"];
+inventory_balances [label="Balance reconstruible"];
+reservations [label="Reservas de pedidos"];
+assembly_runs [label="Montajes"];
+bom_versions [label="BOM versionada"];
+production_plates -> plate_materials [label="1:N"];
+production_plates -> production_outputs [label="1:N"];
+production_outputs -> inventory_operations [label="0..1"];
+assembly_runs -> inventory_operations [label="1:1"];
+bom_versions -> assembly_runs [label="1:N"];
+inventory_operations -> inventory_entries [label="1:N"];
+inventory_entries -> inventory_balances [label="proyección"];
+inventory_balances -> reservations [label="límite conjunto"];
+}

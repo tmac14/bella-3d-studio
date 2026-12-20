@@ -1,0 +1,21 @@
+# Desarrollo local, primera fase: PostgreSQL. No despliega la aplicación.
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: bella_dev
+      POSTGRES_USER: bella_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define una contraseña local en .env}
+      TZ: UTC
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - bella_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+volumes:
+  bella_pg_data:

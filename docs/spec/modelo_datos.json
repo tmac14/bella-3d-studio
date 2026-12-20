@@ -1,0 +1,4529 @@
+{
+  "version": "3.0",
+  "status": "Especificación de implementación; no migración SQL ejecutada",
+  "common_columns": [
+    {
+      "name": "id",
+      "type": "uuid",
+      "nullable": false,
+      "references": null,
+      "description": "PK. Generado en servidor con gen_random_uuid(); no se reutiliza."
+    },
+    {
+      "name": "created_at",
+      "type": "timestamptz",
+      "nullable": false,
+      "references": null,
+      "description": "Fecha técnica UTC, DEFAULT now()."
+    },
+    {
+      "name": "created_by",
+      "type": "uuid",
+      "nullable": true,
+      "references": "users",
+      "description": "Actor; null solo seeds/procesos de sistema auditados."
+    },
+    {
+      "name": "updated_at",
+      "type": "timestamptz",
+      "nullable": false,
+      "references": null,
+      "description": "DEFAULT now(); cambia en entidades editables, nunca en hechos inmutables."
+    },
+    {
+      "name": "version",
+      "type": "integer",
+      "nullable": false,
+      "references": null,
+      "description": "DEFAULT 1; control optimista en entidades editables."
+    }
+  ],
+  "tables": [
+    {
+      "domain": "Sistema",
+      "name": "users",
+      "purpose": "Usuarios de la aplicación; inicialmente un propietario.",
+      "columns": [
+        {
+          "name": "email",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Correo normalizado; único sin distinguir mayúsculas."
+        },
+        {
+          "name": "display_name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre visible."
+        },
+        {
+          "name": "password_hash",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Hash de contraseña; nunca contraseña en claro."
+        },
+        {
+          "name": "role",
+          "type": "enum:owner,operator,read_only",
+          "nullable": false,
+          "references": null,
+          "description": "Permiso inicial owner; otros roles preparados."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Desactivar sin borrar histórico."
+        }
+      ],
+      "rules": "UNIQUE lower(email). Ningún seed incluye una contraseña conocida. Crear el propietario mediante comando interactivo."
+    },
+    {
+      "domain": "Sistema",
+      "name": "user_sessions",
+      "purpose": "Sesiones revocables del backend.",
+      "columns": [
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "users",
+          "description": "Usuario autenticado."
+        },
+        {
+          "name": "token_hash",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Solo hash del identificador de sesión."
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Caducidad absoluta."
+        },
+        {
+          "name": "revoked_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Revocación explícita."
+        }
+      ],
+      "rules": "UNIQUE token_hash. Índice user_id y expires_at. El cliente recibe cookie segura, no el hash."
+    },
+    {
+      "domain": "Sistema",
+      "name": "app_settings",
+      "purpose": "Configuración de un único taller.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Clave estable."
+        },
+        {
+          "name": "value",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Valor validado contra esquema por clave."
+        },
+        {
+          "name": "effective_from",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Vigencia inicial."
+        },
+        {
+          "name": "supersedes_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "app_settings",
+          "description": "Valor anterior, si existe."
+        }
+      ],
+      "rules": "UNIQUE(name,effective_from). Registro versionado. Aquí solo preferencias: moneda, zona horaria, márgenes y numeración; tarifas financieras en sus tablas."
+    },
+    {
+      "domain": "Sistema",
+      "name": "number_counters",
+      "purpose": "Numeración visible permanente.",
+      "columns": [
+        {
+          "name": "entity_kind",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "CLI, PRD, PTO, PED, IMP, ENV, GAS, MOV, INC y otros."
+        },
+        {
+          "name": "last_value",
+          "type": "bigint",
+          "nullable": false,
+          "references": null,
+          "description": "Último número asignado, >=0."
+        }
+      ],
+      "rules": "UNIQUE entity_kind. Incrementar con UPDATE ... RETURNING bajo bloqueo. No MAX(id)+1. Los huecos son admisibles; no es numeración fiscal."
+    },
+    {
+      "domain": "Sistema",
+      "name": "idempotency_requests",
+      "purpose": "Protección frente a doble clic y reintentos.",
+      "columns": [
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "users",
+          "description": "Solicitante."
+        },
+        {
+          "name": "operation",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Comando lógico, no solo URL."
+        },
+        {
+          "name": "request_key",
+          "type": "uuid",
+          "nullable": false,
+          "references": null,
+          "description": "Clave enviada por cliente."
+        },
+        {
+          "name": "payload_hash",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Hash canónico del cuerpo."
+        },
+        {
+          "name": "status",
+          "type": "enum:running,completed",
+          "nullable": false,
+          "references": null,
+          "description": "Se confirma junto a efectos."
+        },
+        {
+          "name": "response_status",
+          "type": "integer",
+          "nullable": true,
+          "references": null,
+          "description": "Código HTTP final."
+        },
+        {
+          "name": "response_body",
+          "type": "jsonb",
+          "nullable": true,
+          "references": null,
+          "description": "Respuesta sin secretos."
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Política de conservación; no eliminar la unicidad del efecto de negocio."
+        }
+      ],
+      "rules": "UNIQUE(user_id,operation,request_key). Misma clave y distinto hash devuelve 409; misma clave completada devuelve respuesta original."
+    },
+    {
+      "domain": "Sistema",
+      "name": "audit_events",
+      "purpose": "Trazabilidad inmutable de cambios y comandos.",
+      "columns": [
+        {
+          "name": "actor_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "users",
+          "description": "Null solo para procesos identificados como sistema."
+        },
+        {
+          "name": "request_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": null,
+          "description": "Correlación técnica."
+        },
+        {
+          "name": "entity_type",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre de entidad auditada."
+        },
+        {
+          "name": "entity_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": null,
+          "description": "Identidad histórica, referencia polimórfica solo de auditoría."
+        },
+        {
+          "name": "action",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Acción efectuada."
+        },
+        {
+          "name": "before_data",
+          "type": "jsonb",
+          "nullable": true,
+          "references": null,
+          "description": "Valores anteriores, con datos sensibles minimizados."
+        },
+        {
+          "name": "after_data",
+          "type": "jsonb",
+          "nullable": true,
+          "references": null,
+          "description": "Valores posteriores."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Obligatorio para correcciones y reversiones."
+        }
+      ],
+      "rules": "INSERT solamente para el rol de ejecución. Sin cascadas ni edición de auditoría. Índice(entity_type,entity_id,created_at)."
+    },
+    {
+      "domain": "Sistema",
+      "name": "outbox_events",
+      "purpose": "Eventos fiables para trabajos posteriores al commit.",
+      "columns": [
+        {
+          "name": "event_type",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Tipo y versión de evento."
+        },
+        {
+          "name": "aggregate_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": null,
+          "description": "Entidad del evento, no relación de negocio."
+        },
+        {
+          "name": "payload",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Carga mínima validada."
+        },
+        {
+          "name": "processed_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Acuse de procesamiento."
+        },
+        {
+          "name": "attempts",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Intentos, >=0."
+        },
+        {
+          "name": "next_attempt_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Reintento programado."
+        }
+      ],
+      "rules": "Se inserta dentro de la transacción de negocio. Consumidor idempotente. No ejecutar correo ni exportaciones antes de confirmar."
+    },
+    {
+      "domain": "Sistema",
+      "name": "attachments",
+      "purpose": "Metadatos de archivos; binarios fuera de PostgreSQL.",
+      "columns": [
+        {
+          "name": "storage_key",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Clave interna, nunca ruta proporcionada por el navegador."
+        },
+        {
+          "name": "original_name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre informativo."
+        },
+        {
+          "name": "mime_type",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Tipo comprobado."
+        },
+        {
+          "name": "byte_size",
+          "type": "bigint",
+          "nullable": false,
+          "references": null,
+          "description": "Tamaño >=0."
+        },
+        {
+          "name": "sha256",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Integridad del archivo."
+        },
+        {
+          "name": "customer_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "customers",
+          "description": "Destino alternativo."
+        },
+        {
+          "name": "product_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "products",
+          "description": "Destino alternativo."
+        },
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "orders",
+          "description": "Destino alternativo."
+        },
+        {
+          "name": "purchase_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "purchases",
+          "description": "Destino alternativo."
+        },
+        {
+          "name": "incident_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "incidents",
+          "description": "Destino alternativo."
+        }
+      ],
+      "rules": "CHECK num_nonnulls(customer_id,product_id,order_id,purchase_id,incident_id)=1. UNIQUE storage_key. Descarga autorizada por API."
+    },
+    {
+      "domain": "Sistema",
+      "name": "import_batches",
+      "purpose": "Control de reconstrucción histórica.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Código de lote, único."
+        },
+        {
+          "name": "source_name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Procedencia y nombre del fichero."
+        },
+        {
+          "name": "file_hash",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Evita reprocesar la misma fuente sin decisión."
+        },
+        {
+          "name": "status",
+          "type": "enum:staged,validated,applied,failed",
+          "nullable": false,
+          "references": null,
+          "description": "No aplicar filas rechazadas."
+        },
+        {
+          "name": "applied_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Fin de aplicación."
+        },
+        {
+          "name": "report",
+          "type": "jsonb",
+          "nullable": true,
+          "references": null,
+          "description": "Resumen de conciliación."
+        }
+      ],
+      "rules": "UNIQUE code. El hash avisa de repetición; external_key en filas impide duplicar un hecho."
+    },
+    {
+      "domain": "Sistema",
+      "name": "import_rows",
+      "purpose": "Staging, correspondencia y errores de importación.",
+      "columns": [
+        {
+          "name": "batch_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "import_batches",
+          "description": "Lote."
+        },
+        {
+          "name": "row_number",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Fila >0."
+        },
+        {
+          "name": "entity_type",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Tipo de dato importado."
+        },
+        {
+          "name": "external_key",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Clave estable en la fuente."
+        },
+        {
+          "name": "raw_data",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Datos originales."
+        },
+        {
+          "name": "normalized_data",
+          "type": "jsonb",
+          "nullable": true,
+          "references": null,
+          "description": "Datos normalizados."
+        },
+        {
+          "name": "errors",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Lista de errores; [] si no hay."
+        },
+        {
+          "name": "result_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": null,
+          "description": "Identidad creada; trazabilidad técnica."
+        }
+      ],
+      "rules": "UNIQUE(batch_id,row_number). UNIQUE(entity_type,external_key) WHERE result_id IS NOT NULL. El scope de external_key incluye la fuente."
+    },
+    {
+      "domain": "CRM",
+      "name": "customers",
+      "purpose": "Persona o cliente reutilizable.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "CLI automático, único."
+        },
+        {
+          "name": "display_name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre o alias suficiente para empezar."
+        },
+        {
+          "name": "email",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "No forzar unicidad: puede compartirse."
+        },
+        {
+          "name": "phone",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Texto normalizado; conservar prefijo."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Notas internas."
+        },
+        {
+          "name": "archived_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Baja lógica."
+        }
+      ],
+      "rules": "No deduplicar solo por nombre. Avisar coincidencias de email/teléfono/alias y permitir fusión explícita, auditada, preservando snapshots."
+    },
+    {
+      "domain": "CRM",
+      "name": "customer_addresses",
+      "purpose": "Direcciones editables del cliente.",
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "customers",
+          "description": "Titular."
+        },
+        {
+          "name": "recipient",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Destinatario."
+        },
+        {
+          "name": "line1",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Dirección principal."
+        },
+        {
+          "name": "line2",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Complemento."
+        },
+        {
+          "name": "postal_code",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Texto: conserva ceros iniciales."
+        },
+        {
+          "name": "city",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Localidad."
+        },
+        {
+          "name": "region",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Provincia o región."
+        },
+        {
+          "name": "country_code",
+          "type": "char(2)",
+          "nullable": false,
+          "references": null,
+          "description": "País ISO en mayúsculas."
+        },
+        {
+          "name": "is_default",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Dirección predeterminada."
+        },
+        {
+          "name": "archived_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "No borrar direcciones históricamente utilizadas."
+        }
+      ],
+      "rules": "Índice único parcial customer_id WHERE is_default AND archived_at IS NULL. Copiar dirección al pedido/envío; nunca consultar la actual para reconstruir uno antiguo."
+    },
+    {
+      "domain": "CRM",
+      "name": "customer_aliases",
+      "purpose": "Identidades del mismo cliente por canal.",
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "customers",
+          "description": "Cliente."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "channels",
+          "description": "Plataforma o canal."
+        },
+        {
+          "name": "handle",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Alias mostrado."
+        },
+        {
+          "name": "external_customer_id",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "ID externo si se conoce."
+        }
+      ],
+      "rules": "UNIQUE(channel_id,lower(handle)); UNIQUE(channel_id,external_customer_id) cuando no es null. Permite reutilizar cliente entre canales."
+    },
+    {
+      "domain": "CRM",
+      "name": "suppliers",
+      "purpose": "Proveedores y vendedores de compras.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre o alias."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "channels",
+          "description": "Canal de la compra, si procede."
+        },
+        {
+          "name": "external_handle",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Alias del vendedor."
+        },
+        {
+          "name": "contact",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Contacto."
+        },
+        {
+          "name": "archived_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Baja lógica."
+        }
+      ],
+      "rules": "No confundir proveedor con cliente ni canal de compra con canal de venta."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "categories",
+      "purpose": "Categoría principal para informes sin duplicación.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre visible."
+        },
+        {
+          "name": "parent_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "categories",
+          "description": "Jerarquía opcional."
+        },
+        {
+          "name": "archived_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Baja lógica."
+        }
+      ],
+      "rules": "UNIQUE NULLS NOT DISTINCT(parent_id,name). Trigger impide ciclos. Cada producto tiene exactamente una categoría principal."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "collections",
+      "purpose": "Agrupación comercial adicional.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre único."
+        },
+        {
+          "name": "archived_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Baja lógica."
+        }
+      ],
+      "rules": "Una colección no duplica ventas en el sumario por categoría. Filtro adicional de pertenencia."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "products",
+      "purpose": "Diseño o familia comercial.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Código PRD automático único."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre del diseño."
+        },
+        {
+          "name": "category_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "categories",
+          "description": "Categoría principal."
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Descripción general."
+        },
+        {
+          "name": "is_custom",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Encargo personalizado no necesariamente público."
+        },
+        {
+          "name": "archived_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Retirada del catálogo."
+        }
+      ],
+      "rules": "Un producto agrupa variantes. No tiene cantidad de stock propia; no sumar el producto y sus variantes."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "product_variants",
+      "purpose": "SKU: unidad mínima vendible, producible o almacenable.",
+      "columns": [
+        {
+          "name": "product_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "products",
+          "description": "Familia."
+        },
+        {
+          "name": "sku",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "SKU automático único."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Variante por color, tamaño o configuración."
+        },
+        {
+          "name": "kind",
+          "type": "enum:manufactured,component,kit,purchased",
+          "nullable": false,
+          "references": null,
+          "description": "Naturaleza operativa."
+        },
+        {
+          "name": "attributes",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Propiedades descriptivas; no cantidades/costes."
+        },
+        {
+          "name": "minimum_stock",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Umbral >=0."
+        },
+        {
+          "name": "sellable",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Un componente puede venderse por separado."
+        },
+        {
+          "name": "archived_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Baja lógica."
+        }
+      ],
+      "rules": "Stock siempre por SKU. Holder base+varilla es un único SKU. La figura es otro; el conjunto completo es un tercer SKU de tipo kit."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "product_collection_links",
+      "purpose": "Pertenencia de productos a colecciones.",
+      "columns": [
+        {
+          "name": "product_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "products",
+          "description": "Familia."
+        },
+        {
+          "name": "collection_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "collections",
+          "description": "Colección."
+        }
+      ],
+      "rules": "UNIQUE(product_id,collection_id). No usar este JOIN directamente sobre importes al totalizar sin DISTINCT o EXISTS."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "bom_versions",
+      "purpose": "Composición versionada de conjuntos.",
+      "columns": [
+        {
+          "name": "kit_variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU conjunto."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Versión >0."
+        },
+        {
+          "name": "valid_from",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Inicio de vigencia."
+        },
+        {
+          "name": "valid_to",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Fin exclusivo."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,published,retired",
+          "nullable": false,
+          "references": null,
+          "description": "Publicado queda inmutable."
+        }
+      ],
+      "rules": "UNIQUE(kit_variant_id,revision). Sin solapamientos publicados por SKU. Kit como destino; componentes directos, sin conjuntos anidados en v1."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "bom_items",
+      "purpose": "Cantidades necesarias por conjunto terminado.",
+      "columns": [
+        {
+          "name": "bom_version_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "bom_versions",
+          "description": "Versión."
+        },
+        {
+          "name": "component_variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "Componente."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0 por conjunto."
+        }
+      ],
+      "rules": "UNIQUE(bom_version_id,component_variant_id). Trigger: no mismo SKU ni componente de tipo kit. No modificar líneas de BOM publicado."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "channels",
+      "purpose": "Procedencia comercial configurable.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Clave única."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Particular, Etsy, Vinted, Wallapop, WhatsApp, presencial, web."
+        },
+        {
+          "name": "default_shipping_manager",
+          "type": "enum:bella,platform,pickup",
+          "nullable": false,
+          "references": null,
+          "description": "Propuesta; se copia y se puede cambiar en cada operación."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Permite ocultar sin perder histórico."
+        }
+      ],
+      "rules": "El canal no fija tarifas ni fiscalidad universal. Solo valores de la cuenta del usuario, documentados."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "price_versions",
+      "purpose": "Tarifas de venta con vigencia.",
+      "columns": [
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "channels",
+          "description": "Null = precio general."
+        },
+        {
+          "name": "unit_price",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Precio >=0."
+        },
+        {
+          "name": "valid_from",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Inicio inclusivo."
+        },
+        {
+          "name": "valid_to",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Fin exclusivo."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Motivo del cambio."
+        }
+      ],
+      "rules": "No solapamiento por SKU y canal, incluyendo canal null. Prioridad: precio manual > tarifa de canal vigente > general vigente. Sin tarifa: precio pendiente, nunca cero implícito."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "channel_fee_versions",
+      "purpose": "Regla de comisión conocida y versionada.",
+      "columns": [
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "channels",
+          "description": "Canal."
+        },
+        {
+          "name": "valid_from",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Vigencia inclusiva."
+        },
+        {
+          "name": "valid_to",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Fin exclusivo."
+        },
+        {
+          "name": "product_rate",
+          "type": "numeric(9,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Fracción sobre venta de producto."
+        },
+        {
+          "name": "shipping_rate",
+          "type": "numeric(9,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Fracción sobre transporte cobrado."
+        },
+        {
+          "name": "fixed_order_fee",
+          "type": "numeric(18,2)",
+          "nullable": true,
+          "references": null,
+          "description": "Importe fijo por pedido."
+        },
+        {
+          "name": "configuration_status",
+          "type": "enum:pending,configured",
+          "nullable": false,
+          "references": null,
+          "description": "Configurado exige los tres valores, incluidos ceros explícitos."
+        },
+        {
+          "name": "source_note",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Origen/fecha de la tarifa."
+        }
+      ],
+      "rules": "Sin solapamiento por canal. Tasas entre 0 y <1. Las tarifas complejas no representables exigen comisión manual documentada; no inventar un porcentaje universal."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "shipping_rates",
+      "purpose": "Transporte cobrado al cliente; distinto del coste del transportista.",
+      "columns": [
+        {
+          "name": "country_code",
+          "type": "char(2)",
+          "nullable": false,
+          "references": null,
+          "description": "País de destino."
+        },
+        {
+          "name": "postal_prefix",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Excepción por prefijo; null = país completo."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "channels",
+          "description": "Excepción por canal; null = todos."
+        },
+        {
+          "name": "amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Importe >=0, incluido envío gratuito."
+        },
+        {
+          "name": "valid_from",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Inicio."
+        },
+        {
+          "name": "valid_to",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Fin exclusivo."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Condiciones de aplicación."
+        }
+      ],
+      "rules": "Mismo ámbito sin solapamiento. Gana prefijo más largo; después canal concreto; después vigencia. Empate no resoluble es error de configuración. Permitir sustitución manual con motivo."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "materials",
+      "purpose": "Referencias de filamento sin control obligatorio de bobinas.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "PLA u otro material futuro."
+        },
+        {
+          "name": "brand",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Marca opcional."
+        },
+        {
+          "name": "color",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Color."
+        },
+        {
+          "name": "pricing_method",
+          "type": "enum:reference,weighted_purchases,known_purchase",
+          "nullable": false,
+          "references": null,
+          "description": "Criterio propuesto de coste."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Disponible en formularios."
+        }
+      ],
+      "rules": "Misma referencia comprada a diferentes precios no crea un material distinto. La media se calcula por kilos de compras válidas, nunca promedio simple de precios."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "material_rate_versions",
+      "purpose": "Precio estándar para estimaciones.",
+      "columns": [
+        {
+          "name": "material_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "materials",
+          "description": "Material."
+        },
+        {
+          "name": "valid_from",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Inicio."
+        },
+        {
+          "name": "valid_to",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Fin exclusivo."
+        },
+        {
+          "name": "price_per_kg",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Precio >0."
+        },
+        {
+          "name": "quality",
+          "type": "enum:estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Referencia inicial 22 €/kg: estimación."
+        },
+        {
+          "name": "source_note",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Justificación."
+        }
+      ],
+      "rules": "Sin solapamiento por material. No actualizar consumos pasados cuando cambia esta tarifa."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "packaging_items",
+      "purpose": "Referencias de embalaje para presupuestar y registrar gastos.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Caja, burbuja, pegatina, etc."
+        },
+        {
+          "name": "unit_cost",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Coste propuesto; null = desconocido."
+        },
+        {
+          "name": "quality",
+          "type": "enum:unknown,estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Fiabilidad."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Referencia disponible."
+        }
+      ],
+      "rules": "Control detallado de unidades de embalaje fuera de v1; su gasto real sí se incluye. Copiar el coste aplicado en escenario/gasto, no enlazar cálculos antiguos a este valor mutable."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "machines",
+      "purpose": "Equipos del taller.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Código único P2S, X2D, U1."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre exacto aportado por el usuario."
+        },
+        {
+          "name": "acquisition_cost",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Inversión >=0."
+        },
+        {
+          "name": "useful_life_hours",
+          "type": "numeric(12,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Vida útil >0."
+        },
+        {
+          "name": "commissioned_on",
+          "type": "date",
+          "nullable": true,
+          "references": null,
+          "description": "Fecha real si se conoce; no inventar."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Las tres máquinas están activas."
+        },
+        {
+          "name": "asset_purchase_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "purchase_lines",
+          "description": "Enlace a inversión real sin duplicar coste."
+        }
+      ],
+      "rules": "La inversión no se vuelve a restar como gasto si ya se imputa amortización. Sin fecha histórica no asumir fecha de puesta en marcha."
+    },
+    {
+      "domain": "Catálogo",
+      "name": "machine_rate_versions",
+      "purpose": "Tarifas técnicas por equipo y fecha.",
+      "columns": [
+        {
+          "name": "machine_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "machines",
+          "description": "Equipo."
+        },
+        {
+          "name": "valid_from",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Inicio."
+        },
+        {
+          "name": "valid_to",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Fin exclusivo."
+        },
+        {
+          "name": "depreciation_per_hour",
+          "type": "numeric(18,8)",
+          "nullable": false,
+          "references": null,
+          "description": "Inversión / vida útil, precisión conservada."
+        },
+        {
+          "name": "maintenance_per_hour",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Inicial 0,05 €/h."
+        },
+        {
+          "name": "average_kw",
+          "type": "numeric(12,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Potencia media; null hasta conocer o estimar explícitamente."
+        },
+        {
+          "name": "electricity_per_kwh",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Inicial 0,1936 €/kWh."
+        },
+        {
+          "name": "power_quality",
+          "type": "enum:unknown,estimated,measured",
+          "nullable": false,
+          "references": null,
+          "description": "La potencia no es un dato oficial asumido."
+        }
+      ],
+      "rules": "Sin solapamiento por máquina. Si no hay potencia ni kWh medidos, coste energético pendiente; no usar cero."
+    },
+    {
+      "domain": "Costes",
+      "name": "costing_scenarios",
+      "purpose": "Simulación guardada, base compartida de calculadora y perfiles.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Código automático."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "product_variants",
+          "description": "Opcional hasta guardar nuevo producto."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "channels",
+          "description": "Canal del escenario."
+        },
+        {
+          "name": "finished_units",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades comerciales completas >0."
+        },
+        {
+          "name": "packaging_total",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Coste total de embalaje."
+        },
+        {
+          "name": "shipping_charged",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Ingreso de transporte; cero explícito posible."
+        },
+        {
+          "name": "shipping_cost",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Coste real o estimado."
+        },
+        {
+          "name": "other_selling_cost",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Otros costes, cero explícito permitido."
+        },
+        {
+          "name": "fee_version_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "channel_fee_versions",
+          "description": "Regla utilizada."
+        },
+        {
+          "name": "fee_snapshot",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "product_rate, shipping_rate, fixed_order_fee y fuente, como decimales string."
+        },
+        {
+          "name": "defined_unit_price",
+          "type": "numeric(18,2)",
+          "nullable": true,
+          "references": null,
+          "description": "Precio decidido por el usuario."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,saved",
+          "nullable": false,
+          "references": null,
+          "description": "Saved inmutable; duplicar para cambiar."
+        },
+        {
+          "name": "formula_version",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Versión del motor reproducible."
+        }
+      ],
+      "rules": "No sumar mano de obra ni recargo de fallos por defecto. Guardar campos explícitamente a cero cuando proceda. Los márgenes son entradas del motor, no recargo sobre coste."
+    },
+    {
+      "domain": "Costes",
+      "name": "scenario_plates",
+      "purpose": "Placas estimadas del escenario; admite varias máquinas.",
+      "columns": [
+        {
+          "name": "scenario_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "costing_scenarios",
+          "description": "Escenario."
+        },
+        {
+          "name": "machine_rate_version_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "machine_rate_versions",
+          "description": "Tarifa de máquina."
+        },
+        {
+          "name": "sequence_no",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Orden >0."
+        },
+        {
+          "name": "duration_seconds",
+          "type": "bigint",
+          "nullable": false,
+          "references": null,
+          "description": "Duración >=0; horas/minutos en UI."
+        },
+        {
+          "name": "measured_kwh",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Sustituye potencia × tiempo."
+        },
+        {
+          "name": "rate_snapshot",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "amort/h, mant/h, kW, €/kWh, calidad; esquema cerrado."
+        },
+        {
+          "name": "other_cost",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Otros costes de fabricación >=0."
+        },
+        {
+          "name": "material_input_mode",
+          "type": "enum:total,breakdown",
+          "nullable": false,
+          "references": null,
+          "description": "Una sola base de gramos por placa."
+        }
+      ],
+      "rules": "UNIQUE(scenario_id,sequence_no). Tiempo de lote explícito; no escalar automáticamente el de una pieza."
+    },
+    {
+      "domain": "Costes",
+      "name": "scenario_materials",
+      "purpose": "Material de una placa estimada.",
+      "columns": [
+        {
+          "name": "scenario_plate_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "scenario_plates",
+          "description": "Placa."
+        },
+        {
+          "name": "material_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "materials",
+          "description": "Referencia."
+        },
+        {
+          "name": "component_kind",
+          "type": "enum:total,part,purge,tower",
+          "nullable": false,
+          "references": null,
+          "description": "Según modo de placa."
+        },
+        {
+          "name": "grams",
+          "type": "numeric(18,3)",
+          "nullable": false,
+          "references": null,
+          "description": "Gramos >=0."
+        },
+        {
+          "name": "price_per_kg",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Tarifa aplicada."
+        },
+        {
+          "name": "quality",
+          "type": "enum:unknown,estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Fiabilidad."
+        },
+        {
+          "name": "source_note",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Tarifa, compra conocida o media a fecha."
+        }
+      ],
+      "rules": "En modo total solo filas total, una por material. En breakdown solo part/purge/tower. UNIQUE(placa,material,component_kind)."
+    },
+    {
+      "domain": "Costes",
+      "name": "cost_profiles",
+      "purpose": "Perfil reproducible por SKU y tamaño de lote.",
+      "columns": [
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU."
+        },
+        {
+          "name": "scenario_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "costing_scenarios",
+          "description": "Escenario saved."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre identificable."
+        },
+        {
+          "name": "is_preferred",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Propuesta en ficha del producto."
+        },
+        {
+          "name": "archived_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Retirar sin borrar cálculos."
+        }
+      ],
+      "rules": "UNIQUE scenario_id. Un preferido activo por SKU. Un perfil puede incluir varias máquinas/placas; no reducirlo a un único tiempo universal."
+    },
+    {
+      "domain": "Comercial",
+      "name": "quotes",
+      "purpose": "Identidad estable de un presupuesto.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "PTO automático único."
+        },
+        {
+          "name": "customer_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "customers",
+          "description": "Cliente."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,sent,accepted,rejected,expired",
+          "nullable": false,
+          "references": null,
+          "description": "Ciclo comercial."
+        },
+        {
+          "name": "accepted_revision_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "quote_revisions",
+          "description": "Versión aceptada."
+        },
+        {
+          "name": "accepted_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Instante de aceptación."
+        }
+      ],
+      "rules": "Aceptación única, atómica e idempotente. No reserva, no venta y no saldo de cliente antes de convertirse en pedido."
+    },
+    {
+      "domain": "Comercial",
+      "name": "quote_revisions",
+      "purpose": "Versión exacta de condiciones propuestas.",
+      "columns": [
+        {
+          "name": "quote_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "quotes",
+          "description": "Presupuesto."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Número >0."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "channels",
+          "description": "Canal."
+        },
+        {
+          "name": "valid_until",
+          "type": "date",
+          "nullable": true,
+          "references": null,
+          "description": "Caducidad comercial."
+        },
+        {
+          "name": "shipping_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Transporte cobrado >=0."
+        },
+        {
+          "name": "shipping_manager",
+          "type": "enum:bella,platform,pickup",
+          "nullable": false,
+          "references": null,
+          "description": "Responsable."
+        },
+        {
+          "name": "address_snapshot",
+          "type": "jsonb",
+          "nullable": true,
+          "references": null,
+          "description": "Dirección inmutable con esquema de customer_addresses."
+        },
+        {
+          "name": "payment_policy",
+          "type": "enum:flexible,full_before,deposit,on_delivery",
+          "nullable": false,
+          "references": null,
+          "description": "Acuerdo de pago; no controla reserva."
+        },
+        {
+          "name": "deposit_amount",
+          "type": "numeric(18,2)",
+          "nullable": true,
+          "references": null,
+          "description": "Anticipo concreto, si aplica."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Condiciones."
+        },
+        {
+          "name": "published_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Desde aquí inmutable; crear nueva revisión."
+        }
+      ],
+      "rules": "UNIQUE(quote_id,revision). Un depósito exigido debe ser >=0 y <=total. La revisión aceptada pertenece al mismo presupuesto."
+    },
+    {
+      "domain": "Comercial",
+      "name": "quote_lines",
+      "purpose": "Artículos y condiciones de una revisión.",
+      "columns": [
+        {
+          "name": "quote_revision_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "quote_revisions",
+          "description": "Versión."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Orden >0."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU."
+        },
+        {
+          "name": "description_snapshot",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre y variante propuestos."
+        },
+        {
+          "name": "category_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "categories",
+          "description": "Categoría en ese momento."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0."
+        },
+        {
+          "name": "unit_price",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Precio >=0."
+        },
+        {
+          "name": "discount_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Descuento total de línea >=0."
+        },
+        {
+          "name": "customization",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Personalización validada: texto, color, notas, referencia de diseño."
+        },
+        {
+          "name": "scenario_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "costing_scenarios",
+          "description": "Coste previsto guardado."
+        }
+      ],
+      "rules": "UNIQUE(revision,position). Descuento <= cantidad × precio. Importe = round(cantidad×precio-descuento,2). No editar tras publicar revisión."
+    },
+    {
+      "domain": "Comercial",
+      "name": "orders",
+      "purpose": "Pedido: cabecera comercial y estados independientes.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "PED automático único."
+        },
+        {
+          "name": "customer_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "customers",
+          "description": "Cliente."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "channels",
+          "description": "Procedencia."
+        },
+        {
+          "name": "quote_revision_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "quote_revisions",
+          "description": "Aceptación de origen única."
+        },
+        {
+          "name": "external_order_ref",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Referencia de plataforma."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,confirmed,in_production,ready,dispatched,delivered,cancelled,closed_unfulfilled",
+          "nullable": false,
+          "references": null,
+          "description": "Estado operativo."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Determina cartera confirmada."
+        },
+        {
+          "name": "confirmed_amount_snapshot",
+          "type": "numeric(18,2)",
+          "nullable": true,
+          "references": null,
+          "description": "Total congelado en la primera confirmación, para serie histórica de entradas."
+        },
+        {
+          "name": "confirmed_units_snapshot",
+          "type": "integer",
+          "nullable": true,
+          "references": null,
+          "description": "Unidades comerciales de la primera confirmación."
+        },
+        {
+          "name": "promised_on",
+          "type": "date",
+          "nullable": true,
+          "references": null,
+          "description": "Fecha prevista."
+        },
+        {
+          "name": "dispatched_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Salida ordinaria."
+        },
+        {
+          "name": "delivered_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Reconocimiento de venta."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Anulación antes de expedir."
+        },
+        {
+          "name": "shipping_charged",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Ingreso propio de transporte >=0."
+        },
+        {
+          "name": "shipping_manager",
+          "type": "enum:bella,platform,pickup",
+          "nullable": false,
+          "references": null,
+          "description": "Se conserva por pedido."
+        },
+        {
+          "name": "shipping_rate_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "shipping_rates",
+          "description": "Origen de propuesta, si se usó."
+        },
+        {
+          "name": "address_snapshot",
+          "type": "jsonb",
+          "nullable": true,
+          "references": null,
+          "description": "Destino acordado."
+        },
+        {
+          "name": "payment_policy",
+          "type": "enum:flexible,full_before,deposit,on_delivery",
+          "nullable": false,
+          "references": null,
+          "description": "Condición de pago."
+        },
+        {
+          "name": "deposit_amount",
+          "type": "numeric(18,2)",
+          "nullable": true,
+          "references": null,
+          "description": "Anticipo pactado."
+        },
+        {
+          "name": "costing_status",
+          "type": "enum:open,provisional,closed",
+          "nullable": false,
+          "references": null,
+          "description": "Cierre económico separado."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Observaciones."
+        }
+      ],
+      "rules": "UNIQUE code; UNIQUE quote_revision_id no null; UNIQUE(channel_id,external_order_ref) no null. Estado pagado se deriva, nunca se mezcla en status. Cerrar requiere evidencias y no solo booleano."
+    },
+    {
+      "domain": "Comercial",
+      "name": "order_lines",
+      "purpose": "Unidad comercial e histórico de cada precio acordado.",
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "orders",
+          "description": "Pedido."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Orden >0."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU."
+        },
+        {
+          "name": "quote_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "quote_lines",
+          "description": "Origen, si existe."
+        },
+        {
+          "name": "description_snapshot",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Descripción conservada."
+        },
+        {
+          "name": "category_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "categories",
+          "description": "Categoría de venta congelada."
+        },
+        {
+          "name": "category_name_snapshot",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Etiqueta histórica."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0."
+        },
+        {
+          "name": "unit_price",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Precio pactado >=0."
+        },
+        {
+          "name": "discount_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Descuento total de línea."
+        },
+        {
+          "name": "price_source",
+          "type": "enum:manual,channel,general,quote",
+          "nullable": false,
+          "references": null,
+          "description": "Procedencia."
+        },
+        {
+          "name": "price_version_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "price_versions",
+          "description": "Tarifa usada, no fórmula viva."
+        },
+        {
+          "name": "customization",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Personalización de este pedido."
+        },
+        {
+          "name": "scenario_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "costing_scenarios",
+          "description": "Previsión inmutable."
+        },
+        {
+          "name": "bom_version_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "bom_versions",
+          "description": "Composición congelada para kit."
+        },
+        {
+          "name": "agreed_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Importe final validado por servidor."
+        }
+      ],
+      "rules": "UNIQUE(order_id,position); UNIQUE quote_line_id no null. agreed_amount = cantidad×precio-descuento. Tras expedición no se editan cantidades/precios: usar incidencia y ajustes."
+    },
+    {
+      "domain": "Comercial",
+      "name": "cost_expectations",
+      "purpose": "Lista explícita de costes esperados y su calidad.",
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "orders",
+          "description": "Pedido."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "order_lines",
+          "description": "Línea opcional."
+        },
+        {
+          "name": "cost_kind",
+          "type": "enum:manufacturing,packaging,shipping,commission,other",
+          "nullable": false,
+          "references": null,
+          "description": "Concepto a revisar."
+        },
+        {
+          "name": "status",
+          "type": "enum:pending,estimated,verified,not_applicable",
+          "nullable": false,
+          "references": null,
+          "description": "Ausencia distinta de cero."
+        },
+        {
+          "name": "estimated_amount",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Previsión."
+        },
+        {
+          "name": "justification",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Obligatoria en not_applicable y cero verificado."
+        },
+        {
+          "name": "verified_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Momento de revisión."
+        }
+      ],
+      "rules": "UNIQUE NULLS NOT DISTINCT(order_id,order_line_id,cost_kind). Línea, si existe, debe pertenecer al pedido. Un coste desconocido bloquea cierre definitivo."
+    },
+    {
+      "domain": "Comercial",
+      "name": "order_cost_closures",
+      "purpose": "Evidencia del cierre económico y reaperturas.",
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "orders",
+          "description": "Pedido."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Cierre sucesivo >0."
+        },
+        {
+          "name": "closed_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Instante."
+        },
+        {
+          "name": "closed_by",
+          "type": "uuid",
+          "nullable": false,
+          "references": "users",
+          "description": "Responsable."
+        },
+        {
+          "name": "closure_basis",
+          "type": "enum:verified,accepted_estimates",
+          "nullable": false,
+          "references": null,
+          "description": "Cierre con costes verificados o estimaciones conocidas aceptadas expresamente."
+        },
+        {
+          "name": "accepted_estimates_note",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Obligatorio si closure_basis=accepted_estimates; no cambia quality de los hechos."
+        },
+        {
+          "name": "summary_snapshot",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Totales por concepto, calidad, IDs de hechos y formula_version."
+        },
+        {
+          "name": "reopened_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Reapertura auditada."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Motivo de cierre o revisión."
+        }
+      ],
+      "rules": "UNIQUE(order_id,revision). Un solo cierre no reabierto por pedido. No reemplaza los hechos normalizados que justifican el resultado."
+    },
+    {
+      "domain": "Producción",
+      "name": "production_jobs",
+      "purpose": "Trabajo con varias placas y máquinas.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "IMP automático único."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Descripción."
+        },
+        {
+          "name": "status",
+          "type": "enum:planned,running,completed,cancelled",
+          "nullable": false,
+          "references": null,
+          "description": "Resumen operativo."
+        },
+        {
+          "name": "planned_on",
+          "type": "date",
+          "nullable": true,
+          "references": null,
+          "description": "Planificación."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Contexto."
+        }
+      ],
+      "rules": "No crea stock al planificar. Estado completed exige todas sus placas cerradas o canceladas sin consumos pendientes."
+    },
+    {
+      "domain": "Producción",
+      "name": "production_plates",
+      "purpose": "Ejecución física concreta de una placa.",
+      "columns": [
+        {
+          "name": "job_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "production_jobs",
+          "description": "Trabajo."
+        },
+        {
+          "name": "sequence_no",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Orden >0."
+        },
+        {
+          "name": "machine_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "machines",
+          "description": "Equipo real."
+        },
+        {
+          "name": "rate_version_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "machine_rate_versions",
+          "description": "Tarifa elegida a fecha."
+        },
+        {
+          "name": "status",
+          "type": "enum:planned,running,finished,failed,cancelled,posted",
+          "nullable": false,
+          "references": null,
+          "description": "Posted = consumos y salidas registrados."
+        },
+        {
+          "name": "started_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Inicio."
+        },
+        {
+          "name": "finished_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Final."
+        },
+        {
+          "name": "duration_seconds",
+          "type": "bigint",
+          "nullable": true,
+          "references": null,
+          "description": "Duración real >=0, obligatoria al cerrar."
+        },
+        {
+          "name": "measured_kwh",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Sustituye la estimación."
+        },
+        {
+          "name": "rate_snapshot",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Tarifas y calidad aplicadas, schema cerrado."
+        },
+        {
+          "name": "material_input_mode",
+          "type": "enum:total,breakdown",
+          "nullable": false,
+          "references": null,
+          "description": "Evita duplicar purga/torre."
+        },
+        {
+          "name": "other_cost",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Costes adicionales >=0."
+        },
+        {
+          "name": "actual_cost",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Calculado y fijado al postear."
+        },
+        {
+          "name": "posted_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Cierre irreversible por edición simple."
+        }
+      ],
+      "rules": "UNIQUE(job_id,sequence_no). Posted inmutable. Un trabajo cancelado tras consumir se cierra con su consumo/fallo; no desaparece el coste."
+    },
+    {
+      "domain": "Producción",
+      "name": "plate_materials",
+      "purpose": "Consumo real de material con precio histórico.",
+      "columns": [
+        {
+          "name": "plate_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "production_plates",
+          "description": "Placa."
+        },
+        {
+          "name": "material_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "materials",
+          "description": "Material."
+        },
+        {
+          "name": "component_kind",
+          "type": "enum:total,part,purge,tower",
+          "nullable": false,
+          "references": null,
+          "description": "Modo exclusivo."
+        },
+        {
+          "name": "grams",
+          "type": "numeric(18,3)",
+          "nullable": false,
+          "references": null,
+          "description": "Consumo >=0."
+        },
+        {
+          "name": "price_per_kg",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Precio aplicado; null si desconocido."
+        },
+        {
+          "name": "pricing_method",
+          "type": "enum:reference,weighted_purchases,known_purchase,manual",
+          "nullable": false,
+          "references": null,
+          "description": "Método utilizado."
+        },
+        {
+          "name": "purchase_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "purchase_lines",
+          "description": "Compra conocida si aplica."
+        },
+        {
+          "name": "price_as_of",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Corte de media de compras."
+        },
+        {
+          "name": "quality",
+          "type": "enum:unknown,estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Calidad."
+        },
+        {
+          "name": "source_note",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Justificación."
+        }
+      ],
+      "rules": "UNIQUE(plate_id,material_id,component_kind). Aplicar exclusión total/desglose. Coste gramos × precio/kg / 1000. No recalcular cuando llega una compra posterior."
+    },
+    {
+      "domain": "Producción",
+      "name": "production_outputs",
+      "purpose": "Grupo de piezas iguales y su parte del coste de una placa.",
+      "columns": [
+        {
+          "name": "plate_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "production_plates",
+          "description": "Placa."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU realmente producido."
+        },
+        {
+          "name": "launched_units",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0."
+        },
+        {
+          "name": "good_units",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Válidas >=0."
+        },
+        {
+          "name": "failed_units",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Fallidas >=0."
+        },
+        {
+          "name": "allocation_basis",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Peso del grupo o base manual >0."
+        },
+        {
+          "name": "allocation_method",
+          "type": "enum:weight,manual",
+          "nullable": false,
+          "references": null,
+          "description": "Criterio visible."
+        },
+        {
+          "name": "allocated_cost",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Parte de coste fijada al cerrar."
+        },
+        {
+          "name": "inventory_operation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Entrada de válidas, única."
+        },
+        {
+          "name": "failure_cost_event_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "cost_events",
+          "description": "Pérdida si válidas=0."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Motivo del reparto manual."
+        }
+      ],
+      "rules": "Al postear good+failed=launched y suma allocated_cost=coste placa. Con válidas, coste unitario=coste grupo/válidas; sin válidas, gasto de fallo. No añadir recargo preventivo."
+    },
+    {
+      "domain": "Producción",
+      "name": "production_output_allocations",
+      "purpose": "Destino previsto de las válidas, sin duplicar entrada de stock.",
+      "columns": [
+        {
+          "name": "output_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "production_outputs",
+          "description": "Grupo de piezas."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "order_lines",
+          "description": "Destino comercial."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades asignadas >0."
+        }
+      ],
+      "rules": "UNIQUE(output_id,order_line_id). Suma <=good_units. El sobrante es stock libre. Asignación orientativa: reservas y expedición son hechos separados."
+    },
+    {
+      "domain": "Inventario",
+      "name": "stock_locations",
+      "purpose": "Ámbitos físicos y de disponibilidad.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Clave única."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre."
+        },
+        {
+          "name": "kind",
+          "type": "enum:sellable,quarantine,in_transit",
+          "nullable": false,
+          "references": null,
+          "description": "Solo sellable admite reserva."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Disponible para entradas."
+        }
+      ],
+      "rules": "Seed de una ubicación por kind. El tránsito conserva valor hasta entrega; cuarentena de devoluciones no es stock vendible."
+    },
+    {
+      "domain": "Inventario",
+      "name": "inventory_operations",
+      "purpose": "Documento atómico de movimiento, montaje o reversión.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "MOV automático único."
+        },
+        {
+          "name": "kind",
+          "type": "enum:opening,purchase,production,assembly,dispatch,delivery,return_intake,return_release,replacement,adjustment,reversal",
+          "nullable": false,
+          "references": null,
+          "description": "Naturaleza del movimiento."
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Fecha efectiva."
+        },
+        {
+          "name": "posted_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Confirmación en sistema."
+        },
+        {
+          "name": "reversal_of_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Operación que se revierte, única."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Obligatorio para ajuste/reversión."
+        },
+        {
+          "name": "import_batch_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "import_batches",
+          "description": "Origen histórico."
+        }
+      ],
+      "rules": "Solo append una vez posted. UNIQUE reversal_of_id no null. Revertir genera líneas opuestas; no elimina la operación original."
+    },
+    {
+      "domain": "Inventario",
+      "name": "inventory_entries",
+      "purpose": "Libro de cantidades y valores por SKU/ubicación.",
+      "columns": [
+        {
+          "name": "operation_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "inventory_operations",
+          "description": "Operación."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU."
+        },
+        {
+          "name": "location_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "stock_locations",
+          "description": "Ubicación."
+        },
+        {
+          "name": "quantity_delta",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Entrada positiva; salida negativa; cero solo ajuste de valoración."
+        },
+        {
+          "name": "unknown_quantity_delta",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Variación de unidades sin coste; permite resolver una valoración mediante ajuste sin cambiar stock."
+        },
+        {
+          "name": "value_delta",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Variación de valor técnico; puede ser cero conocido."
+        },
+        {
+          "name": "unit_cost_snapshot",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Coste aplicado, null si desconocido."
+        },
+        {
+          "name": "valuation_quality",
+          "type": "enum:unknown,estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Fiabilidad de valoración."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "order_lines",
+          "description": "Atribución de salida/entrada comercial."
+        },
+        {
+          "name": "sequence_no",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Posición en operación."
+        }
+      ],
+      "rules": "UNIQUE(operation_id,sequence_no). Valor y cantidad compatibles salvo ajustes de valoración. No usar cero como sustituto de coste desconocido: quality=unknown impide cierre y se excluye de resultado definitivo."
+    },
+    {
+      "domain": "Inventario",
+      "name": "inventory_balances",
+      "purpose": "Proyección reconstruible y fila de bloqueo por SKU/ubicación.",
+      "columns": [
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU."
+        },
+        {
+          "name": "location_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "stock_locations",
+          "description": "Ubicación."
+        },
+        {
+          "name": "quantity_on_hand",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Suma de cantidades, >=0 en operativa normal."
+        },
+        {
+          "name": "carrying_value",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Suma de valores conocidos/estimados."
+        },
+        {
+          "name": "unknown_units",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades con valoración desconocida >=0."
+        },
+        {
+          "name": "last_operation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Última operación aplicada."
+        }
+      ],
+      "rules": "UNIQUE(variant_id,location_id). Solo servicio transaccional actualiza. Trigger/procedimiento garantiza coherencia con ledger. No fuente alternativa editable de stock."
+    },
+    {
+      "domain": "Inventario",
+      "name": "reservations",
+      "purpose": "Compromiso de unidades físicas disponibles.",
+      "columns": [
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "order_lines",
+          "description": "Necesidad comercial."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "Terminado o componente."
+        },
+        {
+          "name": "location_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "stock_locations",
+          "description": "Ubicación vendible."
+        },
+        {
+          "name": "bom_item_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "bom_items",
+          "description": "Componente según BOM congelada; null para terminado."
+        },
+        {
+          "name": "kind",
+          "type": "enum:finished,component",
+          "nullable": false,
+          "references": null,
+          "description": "Tipo de reserva."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0."
+        },
+        {
+          "name": "status",
+          "type": "enum:active,consumed,released",
+          "nullable": false,
+          "references": null,
+          "description": "Conservar histórico."
+        },
+        {
+          "name": "released_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Liberación."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Cancelación, cambio o consumo."
+        }
+      ],
+      "rules": "UNIQUE NULLS NOT DISTINCT(order_line_id,variant_id,location_id,bom_item_id) WHERE status=active. SUM activas <=stock físico vendible. Prioridad por confirmed_at y code; nunca duplica componentes comunes."
+    },
+    {
+      "domain": "Inventario",
+      "name": "assembly_runs",
+      "purpose": "Transformación de componentes en conjuntos.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "MON automático único."
+        },
+        {
+          "name": "bom_version_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "bom_versions",
+          "description": "Composición exacta."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Conjuntos >0."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "order_lines",
+          "description": "Destino opcional."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,posted,reversed",
+          "nullable": false,
+          "references": null,
+          "description": "Estado."
+        },
+        {
+          "name": "performed_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Fecha real."
+        },
+        {
+          "name": "inventory_operation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Movimiento de componentes y conjuntos, único."
+        },
+        {
+          "name": "assembly_extra_cost",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Coste adicional explícito >=0; inicialmente cero."
+        }
+      ],
+      "rules": "Bloquear componentes y kit. No consumir reserva ajena. Entrada del kit = suma valores consumidos + coste adicional. Reservas de componentes pasan a terminado en la misma transacción."
+    },
+    {
+      "domain": "Inventario",
+      "name": "assembly_components",
+      "purpose": "Consumo real y coste de cada componente.",
+      "columns": [
+        {
+          "name": "assembly_run_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "assembly_runs",
+          "description": "Montaje."
+        },
+        {
+          "name": "bom_item_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "bom_items",
+          "description": "Componente esperado."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades consumidas >0."
+        },
+        {
+          "name": "unit_cost_snapshot",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Coste medio aplicado."
+        },
+        {
+          "name": "inventory_entry_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "inventory_entries",
+          "description": "Salida exacta."
+        }
+      ],
+      "rules": "UNIQUE(assembly_run_id,bom_item_id). Cantidad = BOM×conjuntos salvo desviación explícita futura; no sustituciones silenciosas."
+    },
+    {
+      "domain": "Logística",
+      "name": "shipments",
+      "purpose": "Paquete físico: uno o varios pedidos del mismo cliente.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "ENV automático único."
+        },
+        {
+          "name": "customer_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "customers",
+          "description": "Destinatario común."
+        },
+        {
+          "name": "purpose",
+          "type": "enum:ordinary,return,replacement",
+          "nullable": false,
+          "references": null,
+          "description": "Distingue expedición ordinaria e incidencia."
+        },
+        {
+          "name": "incident_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "incidents",
+          "description": "Obligatorio para return/replacement."
+        },
+        {
+          "name": "manager",
+          "type": "enum:bella,platform,pickup",
+          "nullable": false,
+          "references": null,
+          "description": "Gestión."
+        },
+        {
+          "name": "intermediary",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Packlink u otro."
+        },
+        {
+          "name": "carrier",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Transportista real."
+        },
+        {
+          "name": "service_name",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Servicio."
+        },
+        {
+          "name": "address_snapshot",
+          "type": "jsonb",
+          "nullable": true,
+          "references": null,
+          "description": "Destino concreto, obligatorio salvo recogida."
+        },
+        {
+          "name": "weight_g",
+          "type": "numeric(18,3)",
+          "nullable": true,
+          "references": null,
+          "description": "Peso >=0."
+        },
+        {
+          "name": "length_mm",
+          "type": "numeric(12,2)",
+          "nullable": true,
+          "references": null,
+          "description": "Dimensión >0 cuando se indica."
+        },
+        {
+          "name": "width_mm",
+          "type": "numeric(12,2)",
+          "nullable": true,
+          "references": null,
+          "description": "Dimensión >0."
+        },
+        {
+          "name": "height_mm",
+          "type": "numeric(12,2)",
+          "nullable": true,
+          "references": null,
+          "description": "Dimensión >0."
+        },
+        {
+          "name": "tracking_code",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Localizador."
+        },
+        {
+          "name": "tracking_url",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "URL https válida."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,label_purchased,dispatched,delivered,exception,returned,cancelled",
+          "nullable": false,
+          "references": null,
+          "description": "Etiqueta no equivale a expedición."
+        },
+        {
+          "name": "label_purchased_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Compra etiqueta."
+        },
+        {
+          "name": "dispatched_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Entrega al transportista."
+        },
+        {
+          "name": "delivered_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Recepción cliente."
+        },
+        {
+          "name": "dispatch_operation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Salida a tránsito, única."
+        },
+        {
+          "name": "delivery_operation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Salida de tránsito, única."
+        }
+      ],
+      "rules": "Un solo paquete ordinario activo por pedido; excepción solo con purpose e incidencia. Los pedidos agrupados deben tener mismo cliente y destino compatible verificado."
+    },
+    {
+      "domain": "Logística",
+      "name": "shipment_orders",
+      "purpose": "Agrupación de pedidos en un paquete.",
+      "columns": [
+        {
+          "name": "shipment_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "shipments",
+          "description": "Paquete."
+        },
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "orders",
+          "description": "Pedido."
+        },
+        {
+          "name": "allocation_basis",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Base >=0; valor neto productos por defecto."
+        },
+        {
+          "name": "allocation_method",
+          "type": "enum:net_sales,manual",
+          "nullable": false,
+          "references": null,
+          "description": "Método."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Obligatorio si manual."
+        }
+      ],
+      "rules": "UNIQUE(shipment_id,order_id). Trigger valida cliente y unicidad de paquete ordinary mediante join al propósito. Si todos los productos son gratis, pedir bases manuales positivas."
+    },
+    {
+      "domain": "Logística",
+      "name": "shipment_lines",
+      "purpose": "Contenido físico exacto del paquete.",
+      "columns": [
+        {
+          "name": "shipment_order_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "shipment_orders",
+          "description": "Vínculo del pedido."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "order_lines",
+          "description": "Línea del mismo pedido."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0."
+        },
+        {
+          "name": "replacement_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "replacement_lines",
+          "description": "Solo reposición."
+        },
+        {
+          "name": "return_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "return_lines",
+          "description": "Solo devolución."
+        }
+      ],
+      "rules": "UNIQUE(shipment_order_id,order_line_id,replacement_line_id,return_line_id) con NULLS NOT DISTINCT. Ordinary contiene todas las unidades del pedido, sin división habitual. No confundir kit con piezas de fabricación."
+    },
+    {
+      "domain": "Logística",
+      "name": "shipment_events",
+      "purpose": "Historial manual de seguimiento.",
+      "columns": [
+        {
+          "name": "shipment_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "shipments",
+          "description": "Paquete."
+        },
+        {
+          "name": "event_type",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Etiqueta, recogida, tránsito, incidencia, entrega."
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Fecha de evento."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Detalle."
+        }
+      ],
+      "rules": "El registro de texto no mueve stock: solo comandos de expedición/entrega. Integraciones de seguimiento fuera de v1."
+    },
+    {
+      "domain": "Logística",
+      "name": "shipment_cost_allocations",
+      "purpose": "Reparto definitivo de cada coste común.",
+      "columns": [
+        {
+          "name": "cost_event_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "cost_events",
+          "description": "Cargo de envío/embalaje asociado al paquete."
+        },
+        {
+          "name": "shipment_order_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "shipment_orders",
+          "description": "Pedido destinatario."
+        },
+        {
+          "name": "amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Parte monetaria >=0."
+        },
+        {
+          "name": "basis_snapshot",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Base aplicada."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Versión >0."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Versión vigente."
+        }
+      ],
+      "rules": "UNIQUE(cost_event_id,shipment_order_id,revision). Una versión activa por pareja. Suma del reparto activo = cargo. Redondeo por mayor resto; empates por código de pedido."
+    },
+    {
+      "domain": "Compras",
+      "name": "purchases",
+      "purpose": "Documento de compra o grupo de gastos.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "COM automático único; distinto de composición BOM."
+        },
+        {
+          "name": "supplier_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "suppliers",
+          "description": "Vendedor."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "channels",
+          "description": "Canal de compra."
+        },
+        {
+          "name": "purchased_on",
+          "type": "date",
+          "nullable": false,
+          "references": null,
+          "description": "Fecha de compra."
+        },
+        {
+          "name": "external_ref",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Justificante externo."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,posted,cancelled",
+          "nullable": false,
+          "references": null,
+          "description": "Confirmación."
+        },
+        {
+          "name": "purpose_note",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Motivo, incluida actividad de cuenta."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Observaciones."
+        }
+      ],
+      "rules": "El motivo de comprar no determina destino económico. No afirmar que una compra evita restricciones de una plataforma. No genera un pago automáticamente."
+    },
+    {
+      "domain": "Compras",
+      "name": "purchase_lines",
+      "purpose": "Artículo/cargo y destino económico real.",
+      "columns": [
+        {
+          "name": "purchase_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "purchases",
+          "description": "Documento."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Orden."
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Artículo o cargo."
+        },
+        {
+          "name": "destination",
+          "type": "enum:workshop,resale,account_activity,personal",
+          "nullable": false,
+          "references": null,
+          "description": "Destino real."
+        },
+        {
+          "name": "line_kind",
+          "type": "enum:material,stock,asset,expense,personal",
+          "nullable": false,
+          "references": null,
+          "description": "Tratamiento."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "product_variants",
+          "description": "SKU de reventa/stock."
+        },
+        {
+          "name": "material_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "materials",
+          "description": "Filamento."
+        },
+        {
+          "name": "quantity",
+          "type": "numeric(18,3)",
+          "nullable": false,
+          "references": null,
+          "description": "Cantidad >0."
+        },
+        {
+          "name": "unit",
+          "type": "enum:unit,kg,service",
+          "nullable": false,
+          "references": null,
+          "description": "Unidad."
+        },
+        {
+          "name": "base_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Importe >=0."
+        },
+        {
+          "name": "received_on",
+          "type": "date",
+          "nullable": true,
+          "references": null,
+          "description": "Recepción."
+        },
+        {
+          "name": "inventory_operation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Entrada de stock una sola vez."
+        },
+        {
+          "name": "quality",
+          "type": "enum:estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Precio de compra documentado o estimado."
+        }
+      ],
+      "rules": "UNIQUE(purchase_id,position). material exige material_id y kg; stock exige variant_id y cantidad entera; personal excluye valoración de taller. Recepción de filamento no obliga a gestionar bobinas."
+    },
+    {
+      "domain": "Compras",
+      "name": "cost_events",
+      "purpose": "Hecho económico de coste independiente de su pago.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "GAS automático único."
+        },
+        {
+          "name": "purchase_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "purchase_lines",
+          "description": "Una línea genera como máximo un coste base."
+        },
+        {
+          "name": "kind",
+          "type": "enum:material,stock,asset,packaging,shipping,commission,overhead,maintenance,electricity,failure,other,personal",
+          "nullable": false,
+          "references": null,
+          "description": "Naturaleza."
+        },
+        {
+          "name": "recognition_treatment",
+          "type": "enum:inventory,asset,selling,overhead,technical_reconciliation,personal",
+          "nullable": false,
+          "references": null,
+          "description": "Evita doble imputación."
+        },
+        {
+          "name": "occurred_on",
+          "type": "date",
+          "nullable": false,
+          "references": null,
+          "description": "Fecha económica."
+        },
+        {
+          "name": "amount",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Importe >=0; desconocido=null. Facturas/portes monetarios a 2 decimales; fallos técnicos pueden usar 6."
+        },
+        {
+          "name": "requires_payment",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "False para costes técnicos imputados (p. ej. fallo); impide inventar un pago."
+        },
+        {
+          "name": "quality",
+          "type": "enum:unknown,estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Fiabilidad."
+        },
+        {
+          "name": "shipment_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "shipments",
+          "description": "Cargo común de paquete."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,posted,reversed",
+          "nullable": false,
+          "references": null,
+          "description": "Estado."
+        },
+        {
+          "name": "reversal_of_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "cost_events",
+          "description": "Reversión única."
+        },
+        {
+          "name": "adjusts_cost_event_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "cost_events",
+          "description": "Cargo original para suplemento o compensación parcial."
+        },
+        {
+          "name": "direction",
+          "type": "smallint",
+          "nullable": false,
+          "references": null,
+          "description": "+1 cargo; -1 abono/compensación. Importe absoluto en amount."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Descripción y ajustes."
+        }
+      ],
+      "rules": "UNIQUE purchase_line_id no null; UNIQUE reversal_of_id no null. Posted exige importe conocido (aunque estimado). Coste provisional debe identificarse; ajuste posterior por diferencia, no duplicación."
+    },
+    {
+      "domain": "Compras",
+      "name": "cost_allocations",
+      "purpose": "Atribución directa o capitalización de un coste.",
+      "columns": [
+        {
+          "name": "cost_event_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "cost_events",
+          "description": "Coste."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "order_lines",
+          "description": "Coste directo a una línea."
+        },
+        {
+          "name": "purchase_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "purchase_lines",
+          "description": "Cargo capitalizado en coste de adquisición."
+        },
+        {
+          "name": "workshop_scope",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Gasto del taller sin producto."
+        },
+        {
+          "name": "amount",
+          "type": "numeric(18,6)",
+          "nullable": false,
+          "references": null,
+          "description": "Importe >=0; misma precisión que coste técnico de origen."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Criterio."
+        }
+      ],
+      "rules": "Exactamente un destino: línea, compra o workshop_scope=true. Si cost_event.shipment_id no null, usar shipment_cost_allocations y prohibir estas filas. Suma al cerrar = importe, sin doble reparto."
+    },
+    {
+      "domain": "Tesorería",
+      "name": "money_accounts",
+      "purpose": "Banco, efectivo y saldos de plataformas.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "CTA automático único."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Nombre."
+        },
+        {
+          "name": "kind",
+          "type": "enum:bank,cash,platform",
+          "nullable": false,
+          "references": null,
+          "description": "Tipo."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "channels",
+          "description": "Plataforma si aplica."
+        },
+        {
+          "name": "availability",
+          "type": "enum:available,restricted",
+          "nullable": false,
+          "references": null,
+          "description": "Saldo utilizable o retenido."
+        },
+        {
+          "name": "currency",
+          "type": "char(3)",
+          "nullable": false,
+          "references": null,
+          "description": "EUR en v1."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "nullable": false,
+          "references": null,
+          "description": "Cuenta activa."
+        }
+      ],
+      "rules": "Saldo se deriva de money_legs. Apertura se registra como evento, no como campo que se suma dos veces. Bizum utiliza la cuenta bancaria."
+    },
+    {
+      "domain": "Tesorería",
+      "name": "money_events",
+      "purpose": "Cobro/pago/transferencia o corrección.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "DIN automático único."
+        },
+        {
+          "name": "kind",
+          "type": "enum:receipt,payment,refund,supplier_refund,transfer,contribution,withdrawal,opening,reversal",
+          "nullable": false,
+          "references": null,
+          "description": "Tipo de flujo."
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Fecha efectiva."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,posted",
+          "nullable": false,
+          "references": null,
+          "description": "Solo posted cuenta en saldo."
+        },
+        {
+          "name": "external_ref",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Referencia de extracto/plataforma."
+        },
+        {
+          "name": "reversal_of_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "money_events",
+          "description": "Corrección mediante reversión única."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Motivo obligatorio en opening/reversal."
+        },
+        {
+          "name": "import_batch_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "import_batches",
+          "description": "Origen histórico."
+        }
+      ],
+      "rules": "UNIQUE code y reversal_of_id no null. No crear ingresos al transferir. Fechas de cobro independientes de entrega. Es control interno, no libro contable fiscal."
+    },
+    {
+      "domain": "Tesorería",
+      "name": "money_legs",
+      "purpose": "Efectos de un evento sobre cuentas.",
+      "columns": [
+        {
+          "name": "money_event_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "money_events",
+          "description": "Evento."
+        },
+        {
+          "name": "account_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "money_accounts",
+          "description": "Cuenta."
+        },
+        {
+          "name": "amount_delta",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Entrada positiva; salida negativa; !=0."
+        }
+      ],
+      "rules": "UNIQUE(money_event_id,account_id). Receipt/contribution/supplier_refund: una pata positiva; payment/refund/withdrawal: una negativa; transfer: dos cuentas distintas, suma cero; opening/reversal según contrato documentado."
+    },
+    {
+      "domain": "Tesorería",
+      "name": "payment_applications",
+      "purpose": "Aplicación de dinero a pedidos, gastos o reembolsos.",
+      "columns": [
+        {
+          "name": "money_event_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "money_events",
+          "description": "Evento de cobro/pago."
+        },
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "orders",
+          "description": "Cobro de cliente."
+        },
+        {
+          "name": "cost_event_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "cost_events",
+          "description": "Pago de gasto."
+        },
+        {
+          "name": "refund_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "refunds",
+          "description": "Devolución al cliente."
+        },
+        {
+          "name": "amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Importe positivo aplicado."
+        }
+      ],
+      "rules": "CHECK num_nonnulls(order_id,cost_event_id,refund_id)=1. Suma aplicaciones <=valor absoluto del flujo externo. Transferencias/aportaciones/retiradas no admiten aplicaciones. Un anticipo sí se aplica a pedido."
+    },
+    {
+      "domain": "Tesorería",
+      "name": "account_reconciliations",
+      "purpose": "Contraste de saldo real con libro de movimientos.",
+      "columns": [
+        {
+          "name": "account_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "money_accounts",
+          "description": "Cuenta."
+        },
+        {
+          "name": "as_of",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Corte exacto."
+        },
+        {
+          "name": "observed_balance",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Saldo leído."
+        },
+        {
+          "name": "calculated_snapshot",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Saldo calculado al conciliar."
+        },
+        {
+          "name": "status",
+          "type": "enum:open,reconciled",
+          "nullable": false,
+          "references": null,
+          "description": "Reconciled exige diferencia cero o ajuste enlazado."
+        },
+        {
+          "name": "adjustment_event_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "money_events",
+          "description": "Ajuste explícito, si existe."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Justificación."
+        }
+      ],
+      "rules": "UNIQUE(account_id,as_of). No sustituir el saldo del ledger por el observado; investigar o registrar corrección auditada."
+    },
+    {
+      "domain": "Incidencias",
+      "name": "incidents",
+      "purpose": "Reclamación que agrupa devolución, reembolso o reposición.",
+      "columns": [
+        {
+          "name": "code",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "INC automático único."
+        },
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "orders",
+          "description": "Venta original."
+        },
+        {
+          "name": "kind",
+          "type": "enum:return,damage,refund,replacement,cancellation,other",
+          "nullable": false,
+          "references": null,
+          "description": "Motivo."
+        },
+        {
+          "name": "status",
+          "type": "enum:open,investigating,resolved,cancelled",
+          "nullable": false,
+          "references": null,
+          "description": "Flujo."
+        },
+        {
+          "name": "opened_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Apertura."
+        },
+        {
+          "name": "resolved_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Cierre."
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Hechos."
+        }
+      ],
+      "rules": "Incidencia no modifica por sí sola precio, dinero ni stock. Cada efecto tiene entidad y comando propio."
+    },
+    {
+      "domain": "Incidencias",
+      "name": "refunds",
+      "purpose": "Importe acordado a devolver, distinto del pago.",
+      "columns": [
+        {
+          "name": "incident_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "incidents",
+          "description": "Incidencia."
+        },
+        {
+          "name": "status",
+          "type": "enum:draft,approved,cancelled",
+          "nullable": false,
+          "references": null,
+          "description": "Approved genera ajuste económico."
+        },
+        {
+          "name": "approved_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Fecha del ajuste."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Motivo."
+        },
+        {
+          "name": "recognition_event_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "recognition_events",
+          "description": "Ajuste financiero único."
+        }
+      ],
+      "rules": "Total = suma líneas. Acumulado aprobado no supera importe disponible del pedido; sobrecobros se tratan como devolución de anticipo, sin nueva pérdida de ventas."
+    },
+    {
+      "domain": "Incidencias",
+      "name": "refund_lines",
+      "purpose": "Reparto del reembolso por producto y transporte.",
+      "columns": [
+        {
+          "name": "refund_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "refunds",
+          "description": "Cabecera."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "order_lines",
+          "description": "Línea del pedido de la incidencia."
+        },
+        {
+          "name": "product_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Reembolso de producto >=0."
+        },
+        {
+          "name": "shipping_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Parte de transporte >=0."
+        },
+        {
+          "name": "advance_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Anticipo/sobrecobro a devolver sin anular ingreso aún no reconocido."
+        },
+        {
+          "name": "returned_units",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades comerciales afectadas >=0; no implica entrada física."
+        }
+      ],
+      "rules": "UNIQUE(refund_id,order_line_id). Al menos un importe positivo o unidades afectadas justificadas. No superar importes/unidades pendientes de devolver por concepto."
+    },
+    {
+      "domain": "Incidencias",
+      "name": "return_lines",
+      "purpose": "Recepción y revisión física del artículo devuelto.",
+      "columns": [
+        {
+          "name": "incident_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "incidents",
+          "description": "Incidencia."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "order_lines",
+          "description": "Artículo original."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0."
+        },
+        {
+          "name": "status",
+          "type": "enum:expected,received,restocked,scrapped",
+          "nullable": false,
+          "references": null,
+          "description": "Solo restocked recupera stock vendible."
+        },
+        {
+          "name": "received_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Entrada en cuarentena."
+        },
+        {
+          "name": "inspected_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "references": null,
+          "description": "Revisión."
+        },
+        {
+          "name": "original_unit_cost",
+          "type": "numeric(18,6)",
+          "nullable": true,
+          "references": null,
+          "description": "Coste de salida original, no tarifa actual."
+        },
+        {
+          "name": "valuation_quality",
+          "type": "enum:unknown,estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Origen de la valoración recuperable."
+        },
+        {
+          "name": "intake_operation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Entrada cuarentena, única."
+        },
+        {
+          "name": "release_operation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "inventory_operations",
+          "description": "Reingreso vendible o baja, único."
+        },
+        {
+          "name": "recovery_event_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "recognition_events",
+          "description": "Recuperación económica única."
+        },
+        {
+          "name": "condition_note",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Obligatorio al revisar."
+        }
+      ],
+      "rules": "Suma devuelta <=unidades expedidas no devueltas. Cuarentena a valor cero hasta revisión; coste recuperable se conserva en original_unit_cost. Reingreso recupera ese coste una sola vez."
+    },
+    {
+      "domain": "Incidencias",
+      "name": "replacement_lines",
+      "purpose": "Reposición sin crear una segunda venta.",
+      "columns": [
+        {
+          "name": "incident_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "incidents",
+          "description": "Incidencia."
+        },
+        {
+          "name": "original_order_line_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "order_lines",
+          "description": "Venta original."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU a reponer, puede variar con motivo."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0."
+        },
+        {
+          "name": "status",
+          "type": "enum:planned,reserved,dispatched,delivered,cancelled",
+          "nullable": false,
+          "references": null,
+          "description": "Cumplimiento."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Justificación del reemplazo."
+        },
+        {
+          "name": "recognition_event_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "recognition_events",
+          "description": "Coste adicional reconocido, no ingreso."
+        }
+      ],
+      "rules": "La reserva para reposición se registra mediante demanda específica descrita en contrato; ver replacement_reservations. Envío con purpose=replacement e incidencia obligatorios."
+    },
+    {
+      "domain": "Incidencias",
+      "name": "replacement_reservations",
+      "purpose": "Reserva específica de stock para reposiciones.",
+      "columns": [
+        {
+          "name": "replacement_line_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "replacement_lines",
+          "description": "Demanda."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "product_variants",
+          "description": "SKU final o componente."
+        },
+        {
+          "name": "location_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "stock_locations",
+          "description": "Vendible."
+        },
+        {
+          "name": "bom_item_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "bom_items",
+          "description": "Si es componente."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Unidades >0."
+        },
+        {
+          "name": "status",
+          "type": "enum:active,consumed,released",
+          "nullable": false,
+          "references": null,
+          "description": "Reserva."
+        }
+      ],
+      "rules": "Cuenta junto a reservations al calcular disponible. Mismo algoritmo y bloqueos. Una reposición no reutiliza la cantidad vendida como nueva venta."
+    },
+    {
+      "domain": "Informes",
+      "name": "recognition_events",
+      "purpose": "Hecho económico del resultado interno por fecha.",
+      "columns": [
+        {
+          "name": "kind",
+          "type": "enum:delivery,refund,cost_adjustment,cost_recovery,overhead,failure,replacement,reversal",
+          "nullable": false,
+          "references": null,
+          "description": "Tipo."
+        },
+        {
+          "name": "effective_on",
+          "type": "date",
+          "nullable": false,
+          "references": null,
+          "description": "Fecha de reconocimiento en Europe/Madrid."
+        },
+        {
+          "name": "order_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "orders",
+          "description": "Pedido afectado."
+        },
+        {
+          "name": "cost_event_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "cost_events",
+          "description": "Coste de origen."
+        },
+        {
+          "name": "reversal_of_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "recognition_events",
+          "description": "Reversión única."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "references": null,
+          "description": "Motivo de ajuste."
+        },
+        {
+          "name": "formula_version",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Método utilizado."
+        }
+      ],
+      "rules": "Solo append. Efecto de entrega único por pedido; demás fuentes únicas mediante sus FK inversas. No se genera al cobrar ni confirmar."
+    },
+    {
+      "domain": "Informes",
+      "name": "recognition_lines",
+      "purpose": "Hechos normalizados para informes y rankings.",
+      "columns": [
+        {
+          "name": "recognition_event_id",
+          "type": "uuid",
+          "nullable": false,
+          "references": "recognition_events",
+          "description": "Evento."
+        },
+        {
+          "name": "order_line_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "order_lines",
+          "description": "Línea, si atribuible."
+        },
+        {
+          "name": "variant_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "product_variants",
+          "description": "SKU histórico."
+        },
+        {
+          "name": "category_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "categories",
+          "description": "Categoría de la venta."
+        },
+        {
+          "name": "channel_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "channels",
+          "description": "Canal."
+        },
+        {
+          "name": "customer_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "customers",
+          "description": "Cliente."
+        },
+        {
+          "name": "metric",
+          "type": "enum:product_revenue,shipping_revenue,cogs,selling_cost,product_refund,shipping_refund,cost_recovery,overhead,failure,replacement_cost",
+          "nullable": false,
+          "references": null,
+          "description": "Componente del resultado."
+        },
+        {
+          "name": "signed_amount",
+          "type": "numeric(18,2)",
+          "nullable": false,
+          "references": null,
+          "description": "Ingresos/recuperación positivos; costes/reembolsos negativos; reversión invierte signo."
+        },
+        {
+          "name": "units_delta",
+          "type": "integer",
+          "nullable": false,
+          "references": null,
+          "description": "Solo producto vendido/devuelto; resto cero."
+        },
+        {
+          "name": "quality",
+          "type": "enum:estimated,verified",
+          "nullable": false,
+          "references": null,
+          "description": "Calidad del importe conocido."
+        },
+        {
+          "name": "source_cost_allocation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "cost_allocations",
+          "description": "Trazabilidad de coste directo."
+        },
+        {
+          "name": "source_shipment_allocation_id",
+          "type": "uuid",
+          "nullable": true,
+          "references": "shipment_cost_allocations",
+          "description": "Trazabilidad de coste compartido."
+        }
+      ],
+      "rules": "No unir tablas 1:N directamente sobre ventas al informar. Unidades comerciales en product_revenue/product_refund; componentes y kits no duplican unidades. Pendientes desconocidos se consultan aparte."
+    },
+    {
+      "domain": "Informes",
+      "name": "period_closures",
+      "purpose": "Cierre interno mensual para evitar reescritura silenciosa.",
+      "columns": [
+        {
+          "name": "month_start",
+          "type": "date",
+          "nullable": false,
+          "references": null,
+          "description": "Primer día del mes."
+        },
+        {
+          "name": "status",
+          "type": "enum:closed,reopened",
+          "nullable": false,
+          "references": null,
+          "description": "Estado."
+        },
+        {
+          "name": "closed_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "references": null,
+          "description": "Cierre."
+        },
+        {
+          "name": "closed_by",
+          "type": "uuid",
+          "nullable": false,
+          "references": "users",
+          "description": "Responsable."
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": false,
+          "references": null,
+          "description": "Cierre o reapertura."
+        },
+        {
+          "name": "summary_snapshot",
+          "type": "jsonb",
+          "nullable": false,
+          "references": null,
+          "description": "Totales y conciliación del periodo."
+        }
+      ],
+      "rules": "UNIQUE month_start. Trigger impide insertar/alterar hechos efectivos en mes cerrado salvo reapertura autorizada. Ajustes actuales conservan referencia al pedido antiguo."
+    }
+  ]
+}

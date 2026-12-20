@@ -1,0 +1,20 @@
+flowchart TD
+  orders["Pedidos"]
+  shipments["Paquetes"]
+  shipment_orders["Pedidos del paquete"]
+  cost_events["Costes / abonos"]
+  shipment_cost_allocations["Reparto de porte"]
+  money_events["Movimientos de dinero"]
+  money_legs["Patas por cuenta"]
+  payment_applications["Aplicaciones"]
+  recognition_lines["Hechos de resultado"]
+  orders -->|"1:N"| shipment_orders
+  shipments -->|"1:N"| shipment_orders
+  shipments -->|"1:N"| cost_events
+  cost_events -->|"1:N"| shipment_cost_allocations
+  shipment_orders -->|"1:N"| shipment_cost_allocations
+  money_events -->|"1:N"| money_legs
+  money_events -->|"1:N"| payment_applications
+  cost_events -->|"1:N"| payment_applications
+  orders -->|"1:N"| payment_applications
+  shipment_cost_allocations -->|"traza"| recognition_lines

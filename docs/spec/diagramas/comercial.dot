@@ -1,0 +1,22 @@
+digraph G {
+rankdir=TB; graph [bgcolor="transparent",nodesep=.30,ranksep=.50,pad=.15];
+node [shape=box,style="rounded,filled",fillcolor="#F7F1F8",color="#86179C",fontname="DejaVu Sans",fontsize=11,margin=".14,.10"];
+edge [color="#8A7B8F",fontname="DejaVu Sans",fontsize=9];
+customers [label="Clientes"];
+quotes [label="Presupuestos"];
+quote_revisions [label="Versiones"];
+quote_lines [label="Líneas propuestas"];
+orders [label="Pedidos"];
+order_lines [label="Líneas de pedido"];
+products [label="Diseños"];
+product_variants [label="SKU / variantes"];
+customers -> quotes [label="1:N"];
+quotes -> quote_revisions [label="1:N"];
+quote_revisions -> quote_lines [label="1:N"];
+quote_revisions -> orders [label="1:0..1"];
+customers -> orders [label="1:N"];
+orders -> order_lines [label="1:N"];
+products -> product_variants [label="1:N"];
+product_variants -> quote_lines [label="1:N"];
+product_variants -> order_lines [label="1:N"];
+}

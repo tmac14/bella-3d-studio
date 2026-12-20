@@ -1,0 +1,18 @@
+flowchart TD
+  production_plates["Placas"]
+  plate_materials["Material consumido"]
+  production_outputs["Piezas válidas / fallidas"]
+  inventory_operations["Operación de stock"]
+  inventory_entries["Entradas / salidas"]
+  inventory_balances["Balance reconstruible"]
+  reservations["Reservas de pedidos"]
+  assembly_runs["Montajes"]
+  bom_versions["BOM versionada"]
+  production_plates -->|"1:N"| plate_materials
+  production_plates -->|"1:N"| production_outputs
+  production_outputs -->|"0..1"| inventory_operations
+  assembly_runs -->|"1:1"| inventory_operations
+  bom_versions -->|"1:N"| assembly_runs
+  inventory_operations -->|"1:N"| inventory_entries
+  inventory_entries -->|"proyección"| inventory_balances
+  inventory_balances -->|"límite conjunto"| reservations

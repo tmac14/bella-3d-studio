@@ -1,0 +1,18 @@
+flowchart TD
+  customers["Clientes"]
+  quotes["Presupuestos"]
+  quote_revisions["Versiones"]
+  quote_lines["Líneas propuestas"]
+  orders["Pedidos"]
+  order_lines["Líneas de pedido"]
+  products["Diseños"]
+  product_variants["SKU / variantes"]
+  customers -->|"1:N"| quotes
+  quotes -->|"1:N"| quote_revisions
+  quote_revisions -->|"1:N"| quote_lines
+  quote_revisions -->|"1:0..1"| orders
+  customers -->|"1:N"| orders
+  orders -->|"1:N"| order_lines
+  products -->|"1:N"| product_variants
+  product_variants -->|"1:N"| quote_lines
+  product_variants -->|"1:N"| order_lines
