@@ -1,0 +1,10 @@
+---
+description: Remite al gobierno permanente de Bella 3D Studio en AGENTS.md
+alwaysApply: true
+---
+
+# Gobierno del proyecto
+
+Lee y cumple `AGENTS.md` en la raíz del repositorio. Ese archivo es la fuente de las instrucciones permanentes: autoridad del contrato, stack, fases, integridad, pruebas, Git y auditoría.
+
+No dupliques aquí esas reglas. Si una instrucción de esta sesión contradice `AGENTS.md` o una regla acordada de `docs/spec/`, detén la parte afectada y señálalo.
